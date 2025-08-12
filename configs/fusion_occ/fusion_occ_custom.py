@@ -187,7 +187,7 @@ train_pipeline = [
 test_pipeline = [
     dict(
         type='PrepareImageSeg',
-        restore_upsample=8,  # Consistent with downsampling when generating image segmentation
+        restore_upsample=1,  # Consistent with downsampling when generating image segmentation (No down sampling)
         downsample=1,
         data_config=data_config,
         sequential=True,
