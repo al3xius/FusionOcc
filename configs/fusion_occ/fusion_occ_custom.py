@@ -3,21 +3,30 @@ _base_ = ['../_base_/datasets/nus-3d.py', '../_base_/default_runtime.py']
 # If point cloud range is changed, the models should also change their point
 # cloud range accordingly
 point_cloud_range = [-5, -5, -5, 5, 5, 5]
-# For nuScenes we usually do 10-class detection
+
+# Classes for custom dataset (not including noise and free class)
 class_names = [
     'animal', 'human', 'movable_object', 'static_object', 'rock', 'vehicle',
     'paved', 'unpaved', 'water', 'grass', "tree", 'tree_canopy', 'bush', 'vegetation_other',
-    'building', 'bridge', 'bridge'
+    'building', 'bridge', 'irrelevant'
 ]
+num_classes = 19
+
+# might need to normalize in dataset generation
+image_shape = (480, 768)  # aart
+# image_shape = (592, 800)  # relis3d
+
+cam_channels = [
+  'CAM_FRONT',
+   'CAM_FRONT'
+]
+nr_cams = len(cam_channels)
 
 data_config = {
-    'cams': [
-        'CAM_FRONT',
-        'CAM_BACK'
-    ],
-    'Ncams': 2,
-    'input_size': (480, 768),
-    'src_size': (480, 768),
+    'cams': cam_channels,
+    'Ncams': nr_cams,
+    'input_size': image_shape,
+    'src_size': (900, 1600),
 
     # Augmentation
     'resize': (-0.06, 0.11),
@@ -35,7 +44,7 @@ grid_config = {
     'depth': [1.0, 20.0, 0.25], #?
 }
 
-use_mask = True  # Set to False when not using the mask.
+use_mask = False  # Set to False when not using the mask.
 
 # Calculate based on grid_config
 voxel_size_constant = 1.25 # Unknown where this comes from
@@ -49,7 +58,7 @@ feature_channel = 32
 lidar_out_channel = 32
 img_channels = feature_channel
 numC_Trans = img_channels + lidar_out_channel
-num_classes = 19
+
 
 multi_adj_frame_id_cfg = (1, 1 + 1, 1)
 multi_adj_frame_id_cfg_lidar = (1, 7 + 1, 1)

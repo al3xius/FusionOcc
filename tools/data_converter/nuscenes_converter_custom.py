@@ -208,7 +208,7 @@ def _fill_trainval_infos(nusc,
         # obtain 6 image's information per frame
         camera_types = [
             'CAM_FRONT',
-            'CAM_BACK'
+            # 'CAM_BACK'
         ]
         for cam in camera_types:
             cam_token = sample['data'][cam]
