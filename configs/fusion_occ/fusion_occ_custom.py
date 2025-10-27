@@ -17,8 +17,8 @@ image_shape = (480, 768)  # aart
 # image_shape = (592, 800)  # relis3d
 
 cam_channels = [
-  'CAM_FRONT',
-   'CAM_FRONT'
+    'CAM_FRONT',
+    'CAM_BACK'
 ]
 nr_cams = len(cam_channels)
 

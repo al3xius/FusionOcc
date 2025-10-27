@@ -26,6 +26,11 @@ nus_attributes = ('cycle.with_rider', 'cycle.without_rider',
 val_split = 0.25
 
 
+camera_types = [
+    'CAM_FRONT',
+    'CAM_BACK'
+]
+
 def create_nuscenes_infos(root_path,
                           info_prefix,
                           version='v1.0-trainval',
@@ -206,10 +211,6 @@ def _fill_trainval_infos(nusc,
         e2g_r_mat = Quaternion(e2g_r).rotation_matrix
 
         # obtain 6 image's information per frame
-        camera_types = [
-            'CAM_FRONT',
-            # 'CAM_BACK'
-        ]
         for cam in camera_types:
             cam_token = sample['data'][cam]
             cam_path, _, cam_intrinsic = nusc.get_sample_data(cam_token)
@@ -353,10 +354,6 @@ def export_2d_annotation(root_path, info_path, version, mono3d=True):
             Default: True.
     """
     # get bbox annotations for camera
-    camera_types = [
-        'CAM_FRONT',
-        'CAM_BACK',
-    ]
     nusc_infos = mmcv.load(info_path)['infos']
     nusc = NuScenes(version=version, dataroot=root_path, verbose=True)
     # info_2d_list = []

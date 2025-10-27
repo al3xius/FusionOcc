@@ -31,7 +31,7 @@ map_name_from_general_to_detection = {
 classes = [
     'animal', 'human', 'movable_object', 'static_object', 'rock', 'vehicle',
     'paved', 'unpaved', 'water', 'grass', "tree", 'tree_canopy', 'bush', 'vegetation_other',
-    'building', 'bridge', 'bridge'
+    'building', 'bridge', 'ignore'
 ]
 
 
