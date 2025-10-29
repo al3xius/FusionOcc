@@ -227,6 +227,7 @@ def inference_multi_modality_detector(model, pcd, image, ann_file):
     return result, data
 
 
+
 def inference_mono_3d_detector(model, image, ann_file):
     """Inference image with the monocular 3D detector.
 
