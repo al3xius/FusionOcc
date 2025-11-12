@@ -16,6 +16,13 @@ from ..builder import PIPELINES
 @PIPELINES.register_module()
 class LoadOccGTFromFile(object):
     def __call__(self, results):
+        if ('occ_gt_path' not in results):
+            # no operation
+            results['voxel_semantics'] = []
+            results['mask_lidar'] = []
+            results['mask_camera'] = []
+            return results
+        
         occ_gt_path = results['occ_gt_path']
         occ_gt_path = os.path.join(occ_gt_path, "labels.npz")
 
@@ -182,7 +189,10 @@ class LoadPointsFromFile(object):
                  use_dim=[0, 1, 2],
                  shift_height=False,
                  use_color=False,
-                 file_client_args=dict(backend='disk')):
+                 file_client_args=dict(backend='disk'),
+                 points=None
+                 
+                 ):
         self.shift_height = shift_height
         self.use_color = use_color
         if isinstance(use_dim, int):
@@ -196,6 +206,7 @@ class LoadPointsFromFile(object):
         self.use_dim = use_dim
         self.file_client_args = file_client_args.copy()
         self.file_client = None
+        self.points = points
 
     def _load_points(self, pts_filename):
         """Private function to load point clouds data.
@@ -206,6 +217,11 @@ class LoadPointsFromFile(object):
         Returns:
             np.ndarray: An array containing point clouds data.
         """
+        
+        # use provided points directly if available
+        if self.points is not None:
+            return self.points
+        
         if self.file_client is None:
             self.file_client = mmcv.FileClient(**self.file_client_args)
         try:
@@ -232,9 +248,13 @@ class LoadPointsFromFile(object):
 
                 - points (:obj:`BasePoints`): Point clouds data.
         """
-        pts_filename = results['pts_filename']
+        if self.points is not None:
+            pts_filename = "not_used.pcd"
+        else:
+            pts_filename = results['pts_filename']
         points = self._load_points(pts_filename)
-        points = points.reshape(-1, self.load_dim)
+        if self.points is None:
+            points = points.reshape(-1, self.load_dim)
         points = points[:, self.use_dim]
         attribute_dims = None
 
@@ -370,7 +390,7 @@ def mmlabNormalize(img):
     img = torch.tensor(img).float().permute(2, 0, 1).contiguous()
     return img
 
-
+# Loads images and corresponding segmentation maps for fusion occ model
 @PIPELINES.register_module()
 class PrepareImageSeg(object):
     def __init__(
@@ -380,7 +400,10 @@ class PrepareImageSeg(object):
             downsample=16,
             is_train=False,
             sequential=False,
-            img_seg_dir=None
+            img_seg_dir=None,
+            images=None,
+            adjacent_images=None,
+            cam_names=None
     ):
         self.is_train = is_train
         self.data_config = data_config
@@ -389,6 +412,11 @@ class PrepareImageSeg(object):
         self.restore_upsample = restore_upsample
         self.downsample = downsample
         self.img_seg_dir = img_seg_dir
+        
+        # if images is provided use them directly and dont load from disk 
+        self.images = images
+        self.adjacent_images = adjacent_images
+        self.cam_names = cam_names
 
     def get_rot(self, h):
         return torch.Tensor([
@@ -427,6 +455,10 @@ class PrepareImageSeg(object):
         return img
 
     def choose_cams(self):
+        # use provided cam names if available
+        if (self.cam_names is not None):
+            return self.cam_names
+        
         if self.is_train and self.data_config['Ncams'] < len(
                 self.data_config['cams']):
             cam_names = np.random.choice(
@@ -527,9 +559,16 @@ class PrepareImageSeg(object):
 
         for cam_idx, cam_name in enumerate(cam_names):
             cam_data = results['curr']['cams'][cam_name]
-            filename = cam_data['data_path']
-            img = Image.open(filename)
-            seg = self.get_img_seg(filename)
+            
+            # use provided images if available
+            img = None
+            seg = None
+            if self.images is not None:
+                img = self.images[cam_idx]
+            else:
+                filename = cam_data['data_path']
+                img = Image.open(filename)
+                seg = self.get_img_seg(filename)
             post_rot = torch.eye(2)
             post_tran = torch.zeros(2)
             intrin = torch.Tensor(cam_data['cam_intrinsic'])
@@ -545,7 +584,9 @@ class PrepareImageSeg(object):
                                    crop=crop,
                                    flip=flip,
                                    rotate=rotate)
-            seg = self.seg_transform_core(seg, resize_dims, crop, flip, rotate)
+            
+            if (seg is not None):
+                seg = self.seg_transform_core(seg, resize_dims, crop, flip, rotate)
 
             post_tran = torch.zeros(3)
             post_rot = torch.eye(3)
@@ -554,21 +595,32 @@ class PrepareImageSeg(object):
 
             canvas.append(np.array(img))
             imgs.append(self.normalize_img(img))
-            canvas_segs.append(np.array(seg))
-            segs.append(self.format_seg(seg))
+            if (seg is not None):
+                canvas_segs.append(np.array(seg))
+                segs.append(self.format_seg(seg))
 
             if self.sequential:
-                assert 'adjacent' in results
-                for adj_info in results['adjacent']:  
-                    filename_adj = adj_info['cams'][cam_name]['data_path']
-                    img_adjacent = Image.open(filename_adj)
-                    img_adjacent = self.img_transform_core(
-                        img_adjacent,
+                if self.adjacent_images is not None:
+                    adj_img = self.adjacent_images[cam_idx]
+                    adj_img = self.img_transform_core(
+                        adj_img,
                         resize_dims=resize_dims,
                         crop=crop,
                         flip=flip,
                         rotate=rotate)
-                    imgs.append(self.normalize_img(img_adjacent))
+                    imgs.append(self.normalize_img(adj_img))
+                else:                
+                    assert 'adjacent' in results
+                    for adj_info in results['adjacent']:  
+                        filename_adj = adj_info['cams'][cam_name]['data_path']
+                        img_adjacent = Image.open(filename_adj)
+                        img_adjacent = self.img_transform_core(
+                            img_adjacent,
+                            resize_dims=resize_dims,
+                            crop=crop,
+                            flip=flip,
+                            rotate=rotate)
+                        imgs.append(self.normalize_img(img_adjacent))
             intrins.append(intrin)
             sensor2egos.append(sensor2ego)
             ego2globals.append(ego2global)
@@ -588,7 +640,9 @@ class PrepareImageSeg(object):
                     ego2globals.append(ego2global)
 
         imgs = torch.stack(imgs)
-        segs = torch.stack(segs)
+        if len(segs) > 0:
+            segs = torch.stack(segs)
+            
         sensor2egos = torch.stack(sensor2egos)
         ego2globals = torch.stack(ego2globals)
         intrins = torch.stack(intrins)
