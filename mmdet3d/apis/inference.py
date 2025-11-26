@@ -60,11 +60,11 @@ def init_model(config, checkpoint=None, device='cuda:0'):
     model = build_model(config.model, test_cfg=config.get('test_cfg'))
     if checkpoint is not None:
         checkpoint = load_checkpoint(model, checkpoint, map_location='cpu')
-        if 'CLASSES' in checkpoint['meta']:
+        if 'CLASSES' in checkpoint.get("meta", {}):
             model.CLASSES = checkpoint['meta']['CLASSES']
         else:
             model.CLASSES = config.class_names
-        if 'PALETTE' in checkpoint['meta']:  # 3D Segmentor
+        if 'PALETTE' in checkpoint.get("meta", {}):  # 3D Segmentor
             model.PALETTE = checkpoint['meta']['PALETTE']
     model.cfg = config  # save the config in the model for convenience
     if device != 'cpu':

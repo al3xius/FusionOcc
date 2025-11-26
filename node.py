@@ -11,7 +11,7 @@ from mmcv.parallel import collate, scatter
 from mmdet3d.core.bbox import get_box_type
 from mmdet3d.datasets.pipelines import Compose
 from mmdet3d.apis import init_model
-import os
+import time
 
 # Configure logging
 fmt = '%(asctime)s %(levelname)8s: %(message)s'
@@ -20,20 +20,19 @@ log = logging.getLogger(__name__)
 
 # Bridge Configuration
 client = roslibpy.Ros(host='127.0.0.1', port=9090)
+publisher = roslibpy.Topic(client, '/roadrunner/result', 'roadrunner_msgs/msg/RoadrunnerResult')
+publisher.advertise()
 model = None
 
 image_shape = (480, 768)  # aart
-# default_image_shape = (592, 800)
-# image_shape = (592, 800)  # relis3d
-# image_shape = (900, 1600) # original size
-count = 0
-
 
 def load_model():
     global model
     # config_file = "work_dirs/fusion_occ_custom/fusion_occ_custom.py"
-    config_file = "configs/fusion_occ/fusion_occ_custom.py"
-    checkpoint_file = "work_dirs/fusion_occ_custom/epoch_24.pth"
+    # config_file = "configs/fusion_occ/fusion_occ_custom.py"
+    config_file = "configs/fusion_occ/fusion_occ.py"
+    # checkpoint_file = "work_dirs/fusion_occ_custom/epoch_24.pth"
+    checkpoint_file = "/data/models/fusion_occ_mask.pth"
     model = init_model(config_file, checkpoint_file)
     log.info("Model loaded.")
 
@@ -46,7 +45,6 @@ def transform_ros_to_annos(transform_stamped):
                 transform_stamped['transform']['rotation']["z"], 
                 transform_stamped['transform']['rotation']["w"]]
     return translation, rotation
-
 
 def extract_annos(msg):
     annos = {
@@ -85,7 +83,6 @@ def extract_annos(msg):
     annos['ego2global_rotation'] = annos['lidar2ego_rotation']
     
     return annos
-
 
 def extract_pointcloud(msg) -> np.ndarray:
     """Convert PointCloud2 msg to Nx3 XYZ numpy array."""
@@ -149,21 +146,15 @@ def extract_image(msg):
         print(msg)
         raise ValueError(f"Unsupported image encoding: {encoding}. Only 'bgr8' and 'mono8' are supported.")
     
-    
-    # reshape image to (768, 480)
     if image_shape:
         image_data = cv2.resize(image_data, (image_shape[1], image_shape[0]))
     
     
     return Image.fromarray(image_data)
 
-
 def receive_msg(msg):
-    # global image_shape, count
-    # image_shape = (default_image_shape[0], default_image_shape[1] - 200 + count)
-    # print(f"Processing message {count} with image shape {image_shape}")
-    # count += 1
-    
+    # measure time
+    start = time.time()
     annos = extract_annos(msg)
     pcd = extract_pointcloud(msg['merged_cloud'])
     imgs = [extract_image(cam_msg) for cam_msg in msg['cam_images']]
@@ -179,8 +170,60 @@ def receive_msg(msg):
         log.warning("Model not loaded yet.")
         return
     result = inference_multi_modality_detector(model, pcd, imgs, annos)
-    print("Inference completed.")
-    print(f"  Result: {result}")
+    if result is None or len(result) == 0:
+        log.warning("Inference failed.")
+        return
+    result = result[0]  # since batch size is 1
+    # count cells that are occupied
+    free_value = model.cfg.num_classes - 1  # assuming free space is labeled as num_classes
+    occupied_count = np.sum(result < free_value)
+    print("Inference completed. Occupied cells:", occupied_count)
+    print("Result shape:", result.shape)
+    # Publish result
+    result_flat = result.flatten()
+    output_msg = roslibpy.Message({
+        "header": msg["header"],
+        "free_value": int(free_value),
+        "grid_config": {
+            "x_min": float(model.cfg.grid_config['x'][0]),
+            "x_max": float(model.cfg.grid_config['x'][1]),
+            "x_size": float(model.cfg.grid_config['x'][2]),
+            "y_min": float(model.cfg.grid_config['y'][0]),
+            "y_max": float(model.cfg.grid_config['y'][1]),
+            "y_size": float(model.cfg.grid_config['y'][2]),
+            "z_min": float(model.cfg.grid_config['z'][0]),
+            "z_max": float(model.cfg.grid_config['z'][1]),
+            "z_size": float(model.cfg.grid_config['z'][2]),
+        },
+        'data': {
+            "layout": {
+                "dim": [
+                    {
+                        "label": "x",
+                        "size": result.shape[0],
+                        "stride": result.shape[0] * result.shape[1] * result.shape[2]
+                    },
+                    {
+                        "label": "y",
+                        "size": result.shape[1],
+                        "stride": result.shape[1] * result.shape[2]
+                    },
+                    {
+                        "label": "z",
+                        "size": result.shape[2],
+                        "stride": result.shape[2]
+                    }
+                ]
+                
+            },
+            # base64 encode the array
+            "data": result_flat.tolist()
+        }
+        })
+    
+    end = time.time()
+    print(f"Inference time: {end - start:.3f} seconds")
+    publisher.publish(output_msg)
     
 
 
@@ -189,7 +232,7 @@ subscriber.subscribe(receive_msg)
 
 
 
-def inference_multi_modality_detector(model, pcd, images, ann_data):
+def inference_multi_modality_detector(model, pcd, images, ann_data) -> np.ndarray:
     """Inference point cloud with the multi-modality detector.
 
     Args:
@@ -217,7 +260,7 @@ def inference_multi_modality_detector(model, pcd, images, ann_data):
             step["adjacent_images"] = images  # using current images as adjacent for testing
             if image_shape:
                 step["data_config"] = data_config
-            # step["cam_names"] = list(ann_data["cams"].keys())
+            step["cam_names"] = list(ann_data["cams"].keys())
             step["img_seg_dir"] = "/data/dataset/converted_2_cam/imgseg/samples" 
             
         # Adjust PointLoading
@@ -273,14 +316,22 @@ def inference_multi_modality_detector(model, pcd, images, ann_data):
         data['img'] = data['img'][0].data
 
     # forward the model
-    with torch.no_grad():
-        result = model(return_loss=False, rescale=True, **data)
-    return result, data
+    try:
+        with torch.no_grad():
+            result = model(return_loss=False, rescale=True, **data)
+    except Exception as e:
+        print(f"Error occurred during inference: {e}")
+        return None
+    
+    # publish result
+    
+    return result
 
 
 
 
 if __name__ == '__main__':
     # Initialize the model
-    load_model()   
+    load_model()
+    publisher.advertise()
     client.run_forever()
