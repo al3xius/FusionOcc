@@ -148,22 +148,32 @@ class FusionOCC(FusionDepthSeg):
                       sparse_depth=None,
                       **kwargs):
         lidar_feat, x_list, x_sparse_out = self.lidar_encoder(points)
+        del x_list, x_sparse_out
         lidar_feat = lidar_feat.permute(0, 1, 2, 4, 3).contiguous()
 
         input_depth = sparse_depth
         img_3d_feat_feat, depth_key_frame, seg_key_frame = self.extract_img_3d_feat(
             img_inputs=img_inputs, input_depth=input_depth)
+        
+        del input_depth
 
         fusion_feat = torch.cat([img_3d_feat_feat, lidar_feat], dim=1)
+        del img_3d_feat_feat, lidar_feat
         fusion_feat = self.occ_encoder(fusion_feat)
-
+        
         losses = dict()
         depth_loss, seg_loss, vis_depth_pred, vis_depth_label, vis_seg_pred, vis_seg_label = \
             self.img_view_transformer.get_loss(sparse_depth, depth_key_frame, segs, seg_key_frame)
+            
+        del vis_depth_pred, vis_depth_label, vis_seg_pred, vis_seg_label, depth_key_frame, seg_key_frame
+        
         losses['depth_loss'] = depth_loss * self.fuse_loss_weight
         losses['seg_loss'] = seg_loss * self.fuse_loss_weight
+        
+        del depth_loss, seg_loss
 
         occ_pred = self.final_conv(fusion_feat).permute(0, 4, 3, 2, 1)
+        del fusion_feat
         if self.use_predicter:
             occ_pred = self.predicter(occ_pred)
         voxel_semantics = kwargs['voxel_semantics']
@@ -171,7 +181,11 @@ class FusionOCC(FusionDepthSeg):
 
         assert voxel_semantics.min() >= 0 and voxel_semantics.max() <= (self.num_classes - 1)
         loss_occ = self.loss_single(voxel_semantics, mask_camera, occ_pred)
+        del occ_pred, voxel_semantics, mask_camera
         losses.update(loss_occ)
+        del loss_occ
+        
+        torch.cuda.empty_cache()
         return losses
 
     def loss_single(self, voxel_semantics, mask_camera, preds):

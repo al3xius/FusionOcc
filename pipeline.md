@@ -4,6 +4,9 @@
 ```
 unlink /workspaces/FusionOcc/data/custom
 ln -s /data/dataset/converted /workspaces/FusionOcc/data/custom
+
+unlink /workspaces/FusionOcc/data/custom
+ln -s /data/models/training /workspaces/FusionOcc/work_dirs
 ```
 
 ## Update available cameras for custom dataset

@@ -2,7 +2,21 @@ _base_ = ['../_base_/datasets/nus-3d.py', '../_base_/default_runtime.py']
 # Global
 # If point cloud range is changed, the models should also change their point
 # cloud range accordingly
-point_cloud_range = [-5, -5, -5, 5, 5, 5]
+
+
+# Training Hardware config
+num_gpus = 1
+min_gpu_memory = 8  # in GB
+
+# #### Low GPU Memory Available (<=8GB) ####
+# Uses checkpointing in the backbone to reduce memory consumption
+
+# fp16 = dict(loss_scale='dynamic')
+
+# range / (0,125*resulution) / 8 should be divisible by 
+width = 16  # in meters
+resolution = 0.2  # in meters
+point_cloud_range = [-width/2, -width/2, -width/2, width/2, width/2, width/2]
 
 # Classes for custom dataset (not including noise and free class)
 class_names = [
@@ -13,12 +27,13 @@ class_names = [
 num_classes = 19
 
 # might need to normalize in dataset generation
-# image_shape = (480, 768)  # aart
-image_shape = (592, 800)  # relis3d
+image_shape = (480, 768)  # aart
+# image_shape = (592, 800)  # relis3d
 
+# at least 2 cameras are needed (optinally use the same camera twice)
 cam_channels = [
     'CAM_FRONT',
-    'CAM_BACK'
+    'CAM_FRONT'
 ]
 nr_cams = len(cam_channels)
 
@@ -38,20 +53,18 @@ data_config = {
 
 # Model
 grid_config = {
-    'x': [-5, 5, 0.1],
-    'y': [-5, 5, 0.1],
-    'z': [-5, 5, 0.1],
+    'x': [-width/2, width/2, resolution],
+    'y': [-width/2, width/2, resolution],
+    'z': [-width/2, width/2, resolution],
     'depth': [1.0, 20.0, 0.25], #?
 }
 
-use_mask = False  # Set to False when not using the mask.
+use_mask = True  # Set to False when not using the mask.
 
 # Calculate based on grid_config
-voxel_size_constant = 1.25 # Unknown where this comes from
-voxel_size = [
-    voxel_size_constant / ((grid_config['x'][1]-grid_config['x'][0]) / grid_config['x'][2]), 
-    voxel_size_constant / ((grid_config['y'][1]-grid_config['y'][0]) / grid_config['y'][2]), 
-    voxel_size_constant / ((grid_config['z'][1]-grid_config['z'][0]) / grid_config['z'][2])]
+voxel_size_constant = 0.125*resolution # Unknown where this comes from
+voxel_size = [voxel_size_constant, voxel_size_constant, voxel_size_constant] 
+
 
 img_backbone_out_channel = 256
 feature_channel = 32
@@ -100,7 +113,7 @@ model = dict(
         type='FPN_LSS',
         in_channels=512 + 1024,
         out_channels=img_backbone_out_channel,
-        # with_cp=False,
+        # with_cp=True,
         extra_upsample=None,
         input_feature_index=(0, 1),
         scale_factor=2),
@@ -122,7 +135,7 @@ model = dict(
     pre_process=dict(
         type='CustomResNet3D',
         numC_input=img_channels,
-        with_cp=False,
+        with_cp=min_gpu_memory <= 8,
         num_layer=[1, ],
         num_channels=[img_channels, ],
         stride=[1, ],
@@ -131,7 +144,7 @@ model = dict(
         type='CustomResNet3D',
         numC_input=img_channels * (len(range(*multi_adj_frame_id_cfg)) + 1) + lidar_out_channel,
         num_layer=[1, 2, 3],
-        with_cp=False,
+        with_cp=min_gpu_memory <= 8,
         num_channels=[numC_Trans, numC_Trans * 2, numC_Trans * 4],
         stride=[1, 2, 2],
         backbone_output_ids=[0, 1, 2]),
@@ -261,9 +274,11 @@ test_data_config = dict(
     pipeline=test_pipeline,
     ann_file=data_root + 'fusionocc-custom_infos_val.pkl')
 
+# adjust based on gpu memory
+# 8GB -> samples_per_gpu=1, workers_per_gpu=4
 data = dict(
     samples_per_gpu=1,
-    workers_per_gpu=4,
+    workers_per_gpu=1,
     train=dict(
         data_root=data_root,
         ann_file=data_root + 'fusionocc-custom_infos_train.pkl',
@@ -298,22 +313,25 @@ custom_hooks = [
         type='MEGVIIEMAHook',
         init_updates=10560,
         priority='NORMAL',
-    ),
-    # Removed because of not destributed training
-    # dict(
-    #     type='SyncbnControlHook',
-    #     syncbn_start_epoch=0,
-    # ),
+    )
 ]
+
+if num_gpus > 1:
+    custom_hooks.append(
+        dict(
+            type='SyncbnControlHook',
+            syncbn_start_epoch=0,
+        )
+    )
 
 # load_from = "../../ckpt/fusion_occ_mask.pth"
 
 
 # Visualization
-default_hooks = dict(
-    visualization=dict(type='Det3DVisualizationHook', draw=True, interval=1, show=False))
+# default_hooks = dict(
+#     visualization=dict(type='Det3DVisualizationHook', draw=True, interval=1, show=False))
 
 vis_backends = [dict(type='LocalVisBackend'),
                 dict(type='WandbVisBackend')]
-visualizer = dict(
-    type='Det3DLocalVisualizer', vis_backends=vis_backends, name='visualizer')
+# visualizer = dict(
+#     type='Det3DLocalVisualizer', vis_backends=vis_backends, name='visualizer')

@@ -28,7 +28,6 @@ val_split = 0.25
 
 camera_types = [
     'CAM_FRONT',
-    'CAM_BACK'
 ]
 
 def create_nuscenes_infos(root_path,

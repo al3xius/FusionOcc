@@ -28,11 +28,11 @@ image_shape = (480, 768)  # aart
 
 def load_model():
     global model
-    # config_file = "work_dirs/fusion_occ_custom/fusion_occ_custom.py"
+    config_file = "work_dirs/fusion_occ_custom/fusion_occ_custom.py"
     # config_file = "configs/fusion_occ/fusion_occ_custom.py"
-    config_file = "configs/fusion_occ/fusion_occ.py"
-    # checkpoint_file = "work_dirs/fusion_occ_custom/epoch_24.pth"
-    checkpoint_file = "/data/models/fusion_occ_mask.pth"
+    # config_file = "configs/fusion_occ/fusion_occ.py"
+    checkpoint_file = "work_dirs/fusion_occ_custom/latest.pth"
+    # checkpoint_file = "/data/models/fusion_occ_mask.pth"
     model = init_model(config_file, checkpoint_file)
     log.info("Model loaded.")
 
